@@ -1,0 +1,54 @@
+name: Rotina Entrega Produto
+
+on:
+  schedule:
+    - cron: "3,33 * * * *"
+  repository_dispatch:
+    types: [venda]
+  workflow_dispatch:
+
+concurrency:
+  group: rotina-entrega
+  cancel-in-progress: false
+
+jobs:
+  entregar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node & Python
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar poppler-utils (pdftoppm para leitor)
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils && break
+            echo "apt-get falhou (tentativa $i/3), aguardando 5s..."
+            sleep 5
+          done
+          command -v pdftoppm >/dev/null
+
+      - name: Baixar skills privadas e preparar ambiente
+        env:
+          R2_CHAVE: ${{ secrets.R2_CHAVE }}
+          R2_BASE_URL: ${{ secrets.R2_BASE_URL }}
+        run: |
+          mkdir -p ~/cfg
+          curl -sf --max-time 60 -H "x-chave: $R2_CHAVE" "$R2_BASE_URL/_privado/claude-config.tgz" | tar -xz -C ~/cfg
+          R2_CHAVE="$R2_CHAVE" bash ~/cfg/skills/tools:nuvem/nuvem-bootstrap.sh >/tmp/boot.log 2>&1 || { tail -n 10 /tmp/boot.log; exit 1; }
+          rm -f /tmp/boot.log
+
+      - name: Executar rotina de entrega
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          R2_BASE_URL: ${{ secrets.R2_BASE_URL }}
+        run: python3 run.py
